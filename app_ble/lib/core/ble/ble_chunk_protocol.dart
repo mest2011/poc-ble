@@ -105,17 +105,18 @@ class BleChunkProtocol {
             if (assembledPayload.length > 4) {
               var actualPayload = assembledPayload.sublist(0, assembledPayload.length - 4);
               var receivedCrcBytes = assembledPayload.sublist(assembledPayload.length - 4);
-              int receivedCrc = receivedCrcBytes[0] |
+              int receivedCrc = (receivedCrcBytes[0] |
                   (receivedCrcBytes[1] << 8) |
                   (receivedCrcBytes[2] << 16) |
-                  (receivedCrcBytes[3] << 24);
+                  (receivedCrcBytes[3] << 24)) & 0xFFFFFFFF;
 
-              int calculatedCrc = Crc32().convert(actualPayload).toBigInt().toInt();
+              int calculatedCrc = Crc32().convert(actualPayload).toBigInt().toInt() & 0xFFFFFFFF;
 
               if (receivedCrc == calculatedCrc) {
                 sink.add(utf8.decode(actualPayload));
               } else {
-                sink.add('Erro de CRC na remontagem!');
+                print("ERRO CRC! Recebido: $receivedCrc, Calculado: $calculatedCrc");
+                sink.add('Erro de CRC na remontagem! Recebido: $receivedCrc != $calculatedCrc');
               }
             }
             expectedMsgId = -1;

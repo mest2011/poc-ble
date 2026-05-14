@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../core/ble/ble_service.dart';
 import '../core/ble/flutter_reactive_ble_service.dart';
@@ -26,14 +27,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   int _mtu = 23;
   
-  // Lista de comandos pré-definidos
-  final List<String> _availableCommands = [
-    '{"cmd": "START"}',
-    '{"cmd": "STOP"}',
-    '{"cmd": "RESET"}',
-    '{"cmd": "CONFIG", "params": {"speed": 100, "mode": "auto"}}'
-  ];
-  String? _selectedCommand;
+  // Lista de redes e configs
+  List<String> _wifiNetworks = [];
+  String? _selectedNetwork;
+  final TextEditingController _passController = TextEditingController();
 
   final List<String> _statusLogs = [];
   final List<String> _deviceLogs = [];
@@ -42,7 +39,6 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _protocol = BleChunkProtocol(_bleService);
-    _selectedCommand = _availableCommands.first;
     _checkPermissions();
   }
 
@@ -74,13 +70,8 @@ class _HomeScreenState extends State<HomeScreen> {
       print("Scan Error: $e");
     });
 
-    // Parar de escanear após 5 segundos
     Future.delayed(const Duration(seconds: 5), () {
-      if (mounted) {
-        setState(() {
-          _isScanning = false;
-        });
-      }
+      if (mounted) setState(() => _isScanning = false);
     });
   }
 
@@ -94,15 +85,11 @@ class _HomeScreenState extends State<HomeScreen> {
       });
 
       if (state == BleConnectionState.connected) {
-        // Negociar MTU alto (ex: 512)
         try {
           _mtu = await _bleService.requestMtu(_selectedDeviceId!, 512);
-          print("MTU Negociado: $_mtu");
         } catch (e) {
-          print("Erro ao negociar MTU: $e");
           _mtu = 23;
         }
-
         _subscribeToData();
       } else if (state == BleConnectionState.disconnected) {
         _statusSub?.cancel();
@@ -131,6 +118,21 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _statusLogs.insert(0, status);
         if (_statusLogs.length > 20) _statusLogs.removeLast();
+
+        try {
+          var json = jsonDecode(status);
+          if (json['networks'] != null) {
+            List<String> nets = List<String>.from(json['networks']);
+            if (nets.isNotEmpty && nets.join(',') != _wifiNetworks.join(',')) {
+              _wifiNetworks = nets;
+              if (!_wifiNetworks.contains(_selectedNetwork)) {
+                _selectedNetwork = null;
+              }
+            }
+          }
+        } catch (e) {
+          // Ignore invalid JSON in status log
+        }
       });
     });
 
@@ -142,13 +144,10 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  void _sendCommand() async {
-    if (_selectedDeviceId == null || _connectionState != BleConnectionState.connected || _selectedCommand == null) return;
-    
-    await _protocol.sendCommand(_selectedDeviceId!, _selectedCommand!, _mtu);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Comando enviado!')),
-    );
+  void _sendCmdString(String cmd) async {
+    if (_selectedDeviceId == null || _connectionState != BleConnectionState.connected) return;
+    await _protocol.sendCommand(_selectedDeviceId!, cmd, _mtu);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Comando enviado!')));
   }
 
   void _requestLogs() async {
@@ -161,6 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _connectionSub?.cancel();
     _statusSub?.cancel();
     _logsSub?.cancel();
+    _passController.dispose();
     super.dispose();
   }
 
@@ -198,7 +198,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           if (!isConnected && _devices.isNotEmpty)
             Expanded(
-              flex: 2,
+              flex: 1,
               child: ListView.builder(
                 itemCount: _devices.length,
                 itemBuilder: (context, index) {
@@ -208,102 +208,145 @@ class _HomeScreenState extends State<HomeScreen> {
                     subtitle: Text('${dev.id} | RSSI: ${dev.rssi}'),
                     value: dev.id,
                     groupValue: _selectedDeviceId,
-                    onChanged: (val) {
-                      setState(() {
-                        _selectedDeviceId = val;
-                      });
-                    },
+                    onChanged: (val) => setState(() => _selectedDeviceId = val),
                   );
                 },
               ),
             ),
           
           if (isConnected) ...[
-            // COMMANDS
-            Card(
-              margin: const EdgeInsets.all(8.0),
-              child: Padding(
+            Expanded(
+              flex: 3,
+              child: ListView(
                 padding: const EdgeInsets.all(8.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text('Comando F089', style: TextStyle(fontWeight: FontWeight.bold)),
-                    DropdownButton<String>(
-                      isExpanded: true,
-                      value: _selectedCommand,
-                      items: _availableCommands.map((cmd) {
-                        return DropdownMenuItem(
-                          value: cmd,
-                          child: Text(cmd),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
-                        setState(() {
-                          _selectedCommand = val;
-                        });
-                      },
-                    ),
-                    ElevatedButton(
-                      onPressed: _sendCommand,
-                      child: const Text('Enviar Comando'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            // STATUS F090
-            Expanded(
-              flex: 1,
-              child: Card(
-                margin: const EdgeInsets.all(8.0),
-                child: Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text('Status (F090)', style: TextStyle(fontWeight: FontWeight.bold)),
-                      Expanded(
-                        child: ListView.builder(
-                          itemCount: _statusLogs.length,
-                          itemBuilder: (c, i) => Text(_statusLogs[i], style: const TextStyle(fontSize: 12)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-            // LOGS F091
-            Expanded(
-              flex: 2,
-              child: Card(
-                margin: const EdgeInsets.all(8.0),
-                child: Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  // CONTROLES DE LED
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text('Logs Dispositivo (F091)', style: TextStyle(fontWeight: FontWeight.bold)),
-                          TextButton(
-                            onPressed: _requestLogs,
-                            child: const Text('Ler Logs (Notify)'),
+                          const Text('Controles do LED RGB', style: TextStyle(fontWeight: FontWeight.bold)),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              ElevatedButton(
+                                onPressed: () => _sendCmdString('{"cmd":"BLINK","color":"RED","count":3}'),
+                                style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                                child: const Text('🔴 3x', style: TextStyle(color: Colors.white)),
+                              ),
+                              ElevatedButton(
+                                onPressed: () => _sendCmdString('{"cmd":"BLINK","color":"GREEN","count":2}'),
+                                style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
+                                child: const Text('🟢 2x', style: TextStyle(color: Colors.white)),
+                              ),
+                              ElevatedButton(
+                                onPressed: () => _sendCmdString('{"cmd":"BLINK","color":"BLUE","count":1}'),
+                                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+                                child: const Text('🔵 1x', style: TextStyle(color: Colors.white)),
+                              ),
+                            ],
                           )
                         ],
                       ),
-                      Expanded(
-                        child: ListView.builder(
-                          itemCount: _deviceLogs.length,
-                          itemBuilder: (c, i) => Text(_deviceLogs[i], style: const TextStyle(fontSize: 12)),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+
+                  // CONTROLES DE WIFI
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Configuração WiFi', style: TextStyle(fontWeight: FontWeight.bold)),
+                              ElevatedButton(
+                                onPressed: () => _sendCmdString('{"cmd":"WIFI_SCAN"}'),
+                                child: const Text('Forçar Scan'),
+                              )
+                            ],
+                          ),
+                          DropdownButton<String>(
+                            isExpanded: true,
+                            hint: const Text('Selecione uma rede'),
+                            value: _selectedNetwork,
+                            items: _wifiNetworks.map((net) => DropdownMenuItem(value: net, child: Text(net))).toList(),
+                            onChanged: (val) => setState(() => _selectedNetwork = val),
+                          ),
+                          TextField(
+                            controller: _passController,
+                            decoration: const InputDecoration(labelText: 'Senha da Rede'),
+                            obscureText: true,
+                          ),
+                          const SizedBox(height: 8),
+                          ElevatedButton(
+                            onPressed: () {
+                              if (_selectedNetwork != null) {
+                                _sendCmdString('{"cmd":"WIFI_CONFIG","ssid":"$_selectedNetwork","pass":"${_passController.text}"}');
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Selecione uma rede primeiro.')));
+                              }
+                            },
+                            child: const Text('Conectar ao WiFi'),
+                          )
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // STATUS F090
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text('Status (F090)', style: TextStyle(fontWeight: FontWeight.bold)),
+                          SizedBox(
+                            height: 100,
+                            child: ListView.builder(
+                              itemCount: _statusLogs.length,
+                              itemBuilder: (c, i) => Text(_statusLogs[i], style: const TextStyle(fontSize: 12)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // LOGS F091
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Logs Dispositivo (F091)', style: TextStyle(fontWeight: FontWeight.bold)),
+                              TextButton(
+                                onPressed: _requestLogs,
+                                child: const Text('Ler Logs (Notify)'),
+                              )
+                            ],
+                          ),
+                          SizedBox(
+                            height: 150,
+                            child: ListView.builder(
+                              itemCount: _deviceLogs.length,
+                              itemBuilder: (c, i) => Text(_deviceLogs[i], style: const TextStyle(fontSize: 12)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
