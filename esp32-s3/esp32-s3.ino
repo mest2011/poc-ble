@@ -10,6 +10,14 @@
 #define CHAR_STATUS_UUID    "0000F090-0000-1000-8000-00805F9B34FB"
 #define CHAR_LOGS_UUID      "0000F091-0000-1000-8000-00805F9B34FB"
 
+#define RGB_LED_PIN 48
+
+void setLedStatus(uint8_t r, uint8_t g, uint8_t b) {
+#if defined(RGB_BUILTIN) || defined(ARDUINO_ESP32S3_DEV) || true
+    // Utiliza a função nativa do core do ESP32 para controlar o LED WS2812
+    neopixelWrite(RGB_LED_PIN, r, g, b);
+#endif
+}
 BLEServer* pServer = NULL;
 BLECharacteristic* pCmdChar = NULL;
 BLECharacteristic* pStatusChar = NULL;
@@ -17,6 +25,7 @@ BLECharacteristic* pLogsChar = NULL;
 
 bool deviceConnected = false;
 uint16_t current_mtu = 23; // MTU Padrão inicial
+unsigned long lastLedActivity = 0;
 
 String logs_json = "[]";
 
@@ -44,6 +53,7 @@ uint32_t calculateCRC32(const uint8_t *data, size_t length) {
 class MyServerCallbacks : public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) {
         deviceConnected = true;
+        setLedStatus(0, 64, 0); // Verde (Conectado)
         // Ao conectar, tentamos pegar o MTU da conexão
         current_mtu = pServer->getPeerMTU(pServer->getConnId());
         Serial.printf("Dispositivo conectado. MTU Inicial: %d\n", current_mtu);
@@ -51,6 +61,7 @@ class MyServerCallbacks : public BLEServerCallbacks {
 
     void onDisconnect(BLEServer* pServer) {
         deviceConnected = false;
+        setLedStatus(0, 0, 64); // Azul (Desconectado / Aguardando)
         Serial.println("Dispositivo desconectado.");
         pServer->startAdvertising(); // Reiniciar advertising
     }
@@ -80,6 +91,9 @@ class CmdCallbacks : public BLECharacteristicCallbacks {
         String value = pCharacteristic->getValue();
         size_t len = value.length();
         
+        lastLedActivity = millis();
+        setLedStatus(64, 0, 64); // Roxo (Recebendo dados)
+
         if (len < 9) {
             Serial.println("Erro: Chunk muito pequeno para conter o cabeçalho.");
             return;
@@ -138,6 +152,9 @@ void sendChunkedData(BLECharacteristic* pChar, String dataStr, uint8_t msg_id) {
 
     size_t total_len = dataStr.length();
     const uint8_t* data = (const uint8_t*)dataStr.c_str();
+    
+    lastLedActivity = millis();
+    setLedStatus(64, 0, 64); // Roxo (Enviando dados)
     
     // Calcula CRC de toda a payload
     uint32_t crc = calculateCRC32(data, total_len);
@@ -205,6 +222,7 @@ class LogsCallbacks : public BLECharacteristicCallbacks {
 
 void setup() {
     Serial.begin(115200);
+    setLedStatus(64, 64, 0); // Amarelo (Inicializando BLE)
     Serial.println("Inicializando Servidor BLE GATT...");
 
     // Inicializa o BLE
@@ -248,10 +266,17 @@ void setup() {
     pAdvertising->setMinPreferred(0x06);  
     pAdvertising->setMinPreferred(0x12);
     BLEDevice::startAdvertising();
+    setLedStatus(0, 0, 64); // Azul (Aguardando conexão)
     Serial.println("Aguardando conexão de clientes...");
 }
 
 void loop() {
+    // Retorna o LED para Verde se já passou o tempo de rx/tx
+    if (deviceConnected && lastLedActivity > 0 && millis() - lastLedActivity > 100) {
+        setLedStatus(0, 64, 0);
+        lastLedActivity = 0;
+    }
+
     // Opcional: Atualizar status F090 periodicamente se conectado
     if (deviceConnected) {
         String statusJson = "{\"status\":\"online\",\"uptime\":" + String(millis()) + "}";
@@ -259,5 +284,5 @@ void loop() {
         pStatusChar->notify();
     }
     
-    delay(5000);
+    delay(10); // Reduzido o delay do loop para o LED voltar a cor rapidamente
 }

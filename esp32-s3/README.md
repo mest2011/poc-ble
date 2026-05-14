@@ -46,3 +46,12 @@ Ao enviar os logs via **F091**, o dispositivo ESP32 vai calcular o **CRC32** de 
   3. Validar se o CRC32 calculado bate com os 4 bytes separados.
 
 Para enviar um Comando na **F089**, o App deve fazer o processo inverso: dividir o texto do comando em pedaços do tamanho do MTU e preencher o cabeçalho adequadamente. O uso do anexo de CRC32 é opcional para entrada e cabe à regra de negócio do App validar.
+
+## Feedback Visual (LED RGB - Pino 48)
+
+O firmware utiliza o LED RGB embutido na placa (comum em placas como o ESP32-S3-DevKit) para fornecer um feedback visual de estado, facilitando os testes sem precisar olhar a tela do celular:
+
+- 🟡 **Amarelo**: Placa inicializando o Bluetooth.
+- 🔵 **Azul**: Aguardando pareamento/conexão (Advertising).
+- 🟢 **Verde**: Dispositivo conectado ao aplicativo.
+- 🟣 **Roxo (Pisca rápido)**: Dispositivo está enviando ou recebendo dados (RX/TX ativos).
