@@ -32,6 +32,9 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _selectedNetwork;
   final TextEditingController _passController = TextEditingController();
 
+  // Lista de dispositivos BLE encontrados pelo ESP32
+  List<String> _bleDevices = [];
+
   final List<String> _statusLogs = [];
   final List<String> _deviceLogs = [];
 
@@ -121,8 +124,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
         try {
           var json = jsonDecode(status);
-          if (json['networks'] != null) {
-            List<String> nets = List<String>.from(json['networks']);
+          // Chaves otimizadas no firmware (nets e bles)
+          if (json['nets'] != null) {
+            List<String> nets = List<String>.from(json['nets']);
             if (nets.isNotEmpty && nets.join(',') != _wifiNetworks.join(',')) {
               _wifiNetworks = nets;
               if (!_wifiNetworks.contains(_selectedNetwork)) {
@@ -130,8 +134,15 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             }
           }
+          if (json['bles'] != null) {
+            List<String> bles = List<String>.from(json['bles']);
+            if (bles.isNotEmpty && bles.join(',') != _bleDevices.join(',')) {
+              _bleDevices = bles;
+            }
+          }
         } catch (e) {
-          // Ignore invalid JSON in status log
+          print("Erro ao processar JSON de status: $e");
+          print("Conteúdo problemático: $status");
         }
       });
     });
@@ -152,7 +163,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _requestLogs() async {
     if (_selectedDeviceId == null || _connectionState != BleConnectionState.connected) return;
-    await _protocol.requestLogs(_selectedDeviceId!);
+    await _protocol.requestLogs(_selectedDeviceId!, _mtu);
   }
 
   @override
@@ -253,49 +264,83 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
 
-                  // CONTROLES DE WIFI
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(8.0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Configuração WiFi', style: TextStyle(fontWeight: FontWeight.bold)),
-                              ElevatedButton(
-                                onPressed: () => _sendCmdString('{"cmd":"WIFI_SCAN"}'),
-                                child: const Text('Forçar Scan'),
-                              )
-                            ],
+                  // CONTROLES DE WIFI E BLE SCAN
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(8.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text('Redes WiFi', style: TextStyle(fontWeight: FontWeight.bold)),
+                                    IconButton(
+                                      icon: const Icon(Icons.refresh),
+                                      onPressed: () => _sendCmdString('{"cmd":"WIFI_SCAN"}'),
+                                    )
+                                  ],
+                                ),
+                                DropdownButton<String>(
+                                  isExpanded: true,
+                                  hint: const Text('Selecione'),
+                                  value: _selectedNetwork,
+                                  items: _wifiNetworks.map((net) => DropdownMenuItem(value: net, child: Text(net))).toList(),
+                                  onChanged: (val) => setState(() => _selectedNetwork = val),
+                                ),
+                                TextField(
+                                  controller: _passController,
+                                  decoration: const InputDecoration(labelText: 'Senha'),
+                                  obscureText: true,
+                                ),
+                                const SizedBox(height: 8),
+                                ElevatedButton(
+                                  onPressed: () {
+                                    if (_selectedNetwork != null) {
+                                      _sendCmdString('{"cmd":"WIFI_CONFIG","ssid":"$_selectedNetwork","pass":"${_passController.text}"}');
+                                    }
+                                  },
+                                  child: const Text('Conectar'),
+                                )
+                              ],
+                            ),
                           ),
-                          DropdownButton<String>(
-                            isExpanded: true,
-                            hint: const Text('Selecione uma rede'),
-                            value: _selectedNetwork,
-                            items: _wifiNetworks.map((net) => DropdownMenuItem(value: net, child: Text(net))).toList(),
-                            onChanged: (val) => setState(() => _selectedNetwork = val),
-                          ),
-                          TextField(
-                            controller: _passController,
-                            decoration: const InputDecoration(labelText: 'Senha da Rede'),
-                            obscureText: true,
-                          ),
-                          const SizedBox(height: 8),
-                          ElevatedButton(
-                            onPressed: () {
-                              if (_selectedNetwork != null) {
-                                _sendCmdString('{"cmd":"WIFI_CONFIG","ssid":"$_selectedNetwork","pass":"${_passController.text}"}');
-                              } else {
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Selecione uma rede primeiro.')));
-                              }
-                            },
-                            child: const Text('Conectar ao WiFi'),
-                          )
-                        ],
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(8.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text('Disp. BLE', style: TextStyle(fontWeight: FontWeight.bold)),
+                                    IconButton(
+                                      icon: const Icon(Icons.bluetooth_searching),
+                                      onPressed: () => _sendCmdString('{"cmd":"BLE_SCAN"}'),
+                                    )
+                                  ],
+                                ),
+                                SizedBox(
+                                  height: 120,
+                                  child: ListView.builder(
+                                    itemCount: _bleDevices.length,
+                                    itemBuilder: (c, i) => Text(_bleDevices[i], style: const TextStyle(fontSize: 11)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
 
                   // STATUS F090
@@ -307,7 +352,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           const Text('Status (F090)', style: TextStyle(fontWeight: FontWeight.bold)),
                           SizedBox(
-                            height: 100,
+                            height: 80,
                             child: ListView.builder(
                               itemCount: _statusLogs.length,
                               itemBuilder: (c, i) => Text(_statusLogs[i], style: const TextStyle(fontSize: 12)),
@@ -336,7 +381,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ],
                           ),
                           SizedBox(
-                            height: 150,
+                            height: 120,
                             child: ListView.builder(
                               itemCount: _deviceLogs.length,
                               itemBuilder: (c, i) => Text(_deviceLogs[i], style: const TextStyle(fontSize: 12)),
@@ -355,3 +400,4 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+

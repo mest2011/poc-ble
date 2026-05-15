@@ -40,12 +40,28 @@ Cada pacote enviado/recebido deve respeitar o formato binário a seguir:
 
 Ao enviar os logs via **F091**, o dispositivo ESP32 vai calcular o **CRC32** de todo o conteúdo string do log.
 - Estes **4 bytes** gerados pelo CRC32 são anexados no exato final da mensagem enviada (como se fossem os últimos 4 bytes do Payload no último chunk).
-- Quando o aplicativo mobile juntar todos os payloads recebidos, ele deverá:
-  1. Separar os últimos 4 bytes (CRC esperado).
-  2. Executar uma função de CRC32 em cima da string remontada.
-  3. Validar se o CRC32 calculado bate com os 4 bytes separados.
+- Quando o aplicativo mobile juntar todos os payloads recebidos, ele deverá validar os mesmos com unsigned 32-bits antes de processar os dados.
 
-Para enviar um Comando na **F089**, o App deve fazer o processo inverso: dividir o texto do comando em pedaços do tamanho do MTU e preencher o cabeçalho adequadamente. O uso do anexo de CRC32 é opcional para entrada e cabe à regra de negócio do App validar.
+### Formatos de Comandos (F089)
+O sistema aceita entradas JSON pela Característica de Comando F089. Sendo divididas pelo protocolo Chunk se excederem o MTU:
+- **LED Blink**: `{"cmd":"BLINK", "color":"RED", "count":3}` (Cores: RED, GREEN, BLUE).
+- **Scan de Redes WiFi**: `{"cmd":"WIFI_SCAN"}`
+- **Conectar ao WiFi**: `{"cmd":"WIFI_CONFIG", "ssid":"SuaRede", "pass":"SenhaAqui"}`
+- **Scan Dispositivos BLE**: `{"cmd":"BLE_SCAN"}`
+- **Requisitar Logs**: `{"cmd":"GET_LOGS"}`
+
+### Payload de Status (F090)
+A F090 é uma notificação periódica (a cada 0.5 segundos) enviada através do protocolo de Chunks que reflete o estado da conexão, MTU e devices:
+```json
+{
+  "status": "online",
+  "uptime": 12345,
+  "mtu": 512,
+  "wifi_connected": false,
+  "networks": ["Rede 1", "Rede 2"],
+  "ble_devices": ["DeviceA (00:11:22:33:44:55)"]
+}
+```
 
 ## Feedback Visual (LED RGB - Pino 48)
 

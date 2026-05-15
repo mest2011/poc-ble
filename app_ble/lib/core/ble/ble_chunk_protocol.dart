@@ -66,18 +66,18 @@ class BleChunkProtocol {
     }
   }
 
-  /// Escuta logs grandes remontando os chunks
-  Stream<String> listenToLogs(String deviceId) {
+  Stream<String> _listenToChunked(String deviceId, String charUuid) {
     int expectedMsgId = -1;
     int expectedTotalChunks = 0;
     int receivedChunks = 0;
+    int totalPayloadSize = 0;
     List<int> assembledPayload = [];
 
     return bleService
         .subscribeToCharacteristic(
       deviceId,
       serviceUuid: serviceUuid,
-      characteristicUuid: logsCharUuid,
+      characteristicUuid: charUuid,
     )
         .transform(StreamTransformer.fromHandlers(
       handleData: (data, sink) {
@@ -87,22 +87,30 @@ class BleChunkProtocol {
         int msgId = buffer.getUint8(0);
         int chunkIdx = buffer.getUint16(1, Endian.little);
         int totalChunks = buffer.getUint16(3, Endian.little);
-        // int totalLen = buffer.getUint32(5, Endian.little);
+        int totalLen = buffer.getUint32(5, Endian.little); // Tamanho total esperado (com CRC)
 
         if (chunkIdx == 0) {
           expectedMsgId = msgId;
           expectedTotalChunks = totalChunks;
+          totalPayloadSize = totalLen;
           receivedChunks = 0;
           assembledPayload.clear();
+          print(">>> Início de Chunk (Char: $charUuid) MsgID: $msgId, Total: $totalChunks, Len: $totalLen");
         }
 
         if (msgId == expectedMsgId && chunkIdx == receivedChunks) {
-          assembledPayload.addAll(data.sublist(9));
+          // Importante: Não pegar o 'data' inteiro se houver padding do sistema (zeros extras)
+          // O chunk atual deve ter no máximo (totalLen - bytes_ja_recebidos)
+          int remaining = totalPayloadSize - assembledPayload.length;
+          int availableInPacket = data.length - 9;
+          int toAdd = (availableInPacket > remaining) ? remaining : availableInPacket;
+          
+          assembledPayload.addAll(data.sublist(9, 9 + toAdd));
           receivedChunks++;
+          print(">>> Chunk $receivedChunks/$expectedTotalChunks recebido. Payload parcial: ${assembledPayload.length}/$totalPayloadSize");
 
           if (receivedChunks == expectedTotalChunks) {
-            // Remontou tudo. Separar payload e CRC
-            if (assembledPayload.length > 4) {
+            if (assembledPayload.length >= 4) {
               var actualPayload = assembledPayload.sublist(0, assembledPayload.length - 4);
               var receivedCrcBytes = assembledPayload.sublist(assembledPayload.length - 4);
               int receivedCrc = (receivedCrcBytes[0] |
@@ -113,40 +121,39 @@ class BleChunkProtocol {
               int calculatedCrc = Crc32().convert(actualPayload).toBigInt().toInt() & 0xFFFFFFFF;
 
               if (receivedCrc == calculatedCrc) {
-                sink.add(utf8.decode(actualPayload));
+                // allowMalformed ajuda a não crashar se o ESP mandar algo bizarro, 
+                // mas com o CRC OK, a string deve estar íntegra.
+                sink.add(utf8.decode(actualPayload, allowMalformed: true));
+                print(">>> Reassemblagem completa com SUCESSO (CRC OK)!");
               } else {
                 print("ERRO CRC! Recebido: $receivedCrc, Calculado: $calculatedCrc");
                 sink.add('Erro de CRC na remontagem! Recebido: $receivedCrc != $calculatedCrc');
               }
+            } else {
+               sink.add(utf8.decode(assembledPayload, allowMalformed: true));
             }
             expectedMsgId = -1;
           }
         } else {
-          // Erro na sequência
+          print(">>> ERRO Sequência Chunk: Esperado $receivedChunks, Recebido $chunkIdx");
           expectedMsgId = -1;
         }
       },
     ));
   }
 
-  /// Escuta status simples
-  Stream<String> listenToStatus(String deviceId) {
-    return bleService
-        .subscribeToCharacteristic(
-      deviceId,
-      serviceUuid: serviceUuid,
-      characteristicUuid: statusCharUuid,
-    )
-        .map((data) => utf8.decode(data));
+  /// Escuta logs grandes remontando os chunks
+  Stream<String> listenToLogs(String deviceId) {
+    return _listenToChunked(deviceId, logsCharUuid);
   }
 
-  /// Pede os logs enviando apenas a flag de notificação e forçando leitura, ou um comando específico.
-  /// No nosso firmware, ao ler a característica, ele vai enviar via notify.
-  Future<void> requestLogs(String deviceId) async {
-    await bleService.readCharacteristic(
-      deviceId,
-      serviceUuid: serviceUuid,
-      characteristicUuid: logsCharUuid,
-    );
+  /// Escuta status simples que agora também vem por chunk devido ao tamanho
+  Stream<String> listenToStatus(String deviceId) {
+    return _listenToChunked(deviceId, statusCharUuid);
+  }
+
+  /// Pede os logs enviando o comando na F089, o ESP vai responder notificando na F091
+  Future<void> requestLogs(String deviceId, int mtu) async {
+    await sendCommand(deviceId, '{"cmd":"GET_LOGS"}', mtu);
   }
 }
