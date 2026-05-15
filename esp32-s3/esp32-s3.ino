@@ -93,6 +93,27 @@ void startBlink(uint8_t r, uint8_t g, uint8_t b, int count) {
     setLedStatus(r, g, b);
 }
 
+// Variáveis de Controle de LED
+bool is_processing = false;
+unsigned long processingTimeout = 0;
+unsigned long connectedTime = 0;
+
+void updateLed() {
+    if (blink_count > 0) return; // Blink tem prioridade
+    
+    if (millis() < processingTimeout) {
+        setLedStatus(64, 64, 64); // Branco (Processando)
+    } else if (deviceConnected) {
+        if (millis() - connectedTime < 3000) {
+            setLedStatus(0, 64, 0); // Verde (Conectado recentemente)
+        } else {
+            setLedStatus(64, 0, 64); // Roxo (Idle conectado)
+        }
+    } else {
+        setLedStatus(64, 0, 64); // Roxo (Idle aguardando conexão)
+    }
+}
+
 // Variáveis RX
 uint8_t rx_expected_msg_id = 0;
 uint16_t rx_expected_chunks = 0;
@@ -115,18 +136,19 @@ uint32_t calculateCRC32(const uint8_t *data, size_t length) {
 class MyServerCallbacks : public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) {
         deviceConnected = true;
-        setLedStatus(0, 64, 0);
+        connectedTime = millis();
+        updateLed();
         current_mtu = pServer->getPeerMTU(pServer->getConnId());
     }
     void onDisconnect(BLEServer* pServer) {
         deviceConnected = false;
-        setLedStatus(0, 0, 64);
+        updateLed();
         pServer->startAdvertising();
     }
 };
 
 void logCommand(String cmd) {
-    if (logs_json.length() > 512) logs_json = "[]"; // Auto-limpeza se log crescer demais
+    if (logs_json.length() > 512) logs_json = "[]"; 
     if (logs_json.length() > 2) {
         logs_json.remove(logs_json.length() - 1);
         logs_json += ",";
@@ -146,7 +168,6 @@ void sendChunkedData(BLECharacteristic* pChar, String dataStr, uint8_t msg_id) {
     if (!deviceConnected) return;
     static const int mtu_max_safe_buffer = 600;
     
-    // Atualiza o MTU negociado para este cliente específico antes de calcular chunks
     current_mtu = pServer->getPeerMTU(pServer->getConnId());
 
     size_t total_len = dataStr.length();
@@ -179,7 +200,7 @@ void sendChunkedData(BLECharacteristic* pChar, String dataStr, uint8_t msg_id) {
         pChar->setValue(chunk_buffer, 9 + chunk_payload_size);
         pChar->notify();
         data_sent += chunk_payload_size;
-        delay(15); // Delay leve para estabilidade
+        delay(15); 
     }
 }
 
@@ -199,12 +220,16 @@ class CmdCallbacks : public BLECharacteristicCallbacks {
             for (size_t i = 0; i < value.length() - 9; i++) rx_payload += (char)data[9 + i];
             rx_received_chunks++;
             if (rx_received_chunks == total_chunks) {
-                // Remove os 4 bytes finais que o Flutter envia como CRC binário
                 if (rx_payload.length() >= 4) {
                     rx_payload.remove(rx_payload.length() - 4);
                 }
                 
+                Serial.printf("Comando Recebido: %s\n", rx_payload.c_str());
                 logCommand(rx_payload);
+                
+                processingTimeout = millis() + 500; // Piscar branco por 500ms
+                updateLed();
+
                 StaticJsonDocument<1024> cmdDoc;
                 if (!deserializeJson(cmdDoc, rx_payload)) {
                     String cmdType = cmdDoc["cmd"] | "";
@@ -219,10 +244,12 @@ class CmdCallbacks : public BLECharacteristicCallbacks {
     }
 };
 
+bool initial_scans_done = false;
+
 void setup() {
     Serial.begin(115200);
     delay(1000); 
-    setLedStatus(64, 64, 0); 
+    setLedStatus(64, 0, 64); // Roxo no boot
     
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
@@ -251,11 +278,17 @@ void setup() {
     pBLEScan->setAdvertisedDeviceCallbacks(new MyAdvertisedDeviceCallbacks());
     pBLEScan->setActiveScan(true);
 
-    setLedStatus(0, 0, 64);
-    Serial.println("Pronto.");
+    updateLed();
+    Serial.println("Sistema Pronto. Aguardando conexão...");
 }
 
 void loop() {
+    if (!initial_scans_done) {
+        initial_scans_done = true;
+        scanWiFiNetworks();
+        scanBLENetworks();
+    }
+
     if (blink_count > 0) {
         if (millis() - lastBlinkTime > 300) {
             blink_state = !blink_state;
@@ -263,9 +296,12 @@ void loop() {
             else setLedStatus(0, 0, 0);
             blink_current++; lastBlinkTime = millis();
             if (blink_current >= blink_count) {
-                blink_count = 0; setLedStatus(0, (deviceConnected ? 64 : 0), (deviceConnected ? 0 : 64));
+                blink_count = 0; 
+                updateLed(); // Retorna ao estado normal
             }
         }
+    } else {
+        updateLed(); // Mantém o LED atualizado
     }
 
     if (is_scanning_wifi) {
