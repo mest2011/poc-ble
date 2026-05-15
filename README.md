@@ -7,30 +7,30 @@ Prova de conceito de comunicação BLE robusta entre um **ESP32-S3** e um app **
 ## 📡 Visão Geral da Arquitetura
 
 ```
-┌─────────────────────────────────┐      BLE GATT       ┌───────────────────────┐
-│          ESP32-S3               │◄──────────────────►  │    App Flutter         │
-│                                 │                       │                        │
+┌─────────────────────────────────┐      BLE GATT        ┌───────────────────────┐
+│          ESP32-S3               │◄──────────────────►  │    App Flutter        │
+│                                 │                      │                       │
 │  ┌──────────┐  ┌─────────────┐  │  Char F089 (Write)   │  ┌─────────────────┐  │
 │  │  BLE GATT│  │  WiFi Stack │  │◄─────────────────────│  │ BleChunkProtocol│  │
-│  │  Server  │  │  (STA Mode) │  │                       │  │   (Chunked TX)  │  │
+│  │  Server  │  │  (STA Mode) │  │                      │  │   (Chunked TX)  │  │
 │  └──────────┘  └─────────────┘  │  Char F090 (Notify)  │  └─────────────────┘  │
-│                                 │──────────────────────►│                        │
+│                                 │─────────────────────►│                       │
 │  ┌──────────┐  ┌─────────────┐  │  Char F091 (Notify)  │  ┌─────────────────┐  │
-│  │  LED RGB │  │  BLE Scanner│  │──────────────────────►│  │   Home Screen   │  │
-│  │  (NeoP.) │  │  (5s scan)  │  │                       │  │  (Dark UI)      │  │
-│  └──────────┘  └─────────────┘  │                       │  └─────────────────┘  │
-└─────────────────────────────────┘                       └───────────────────────┘
+│  │  LED RGB │  │  BLE Scanner│  │─────────────────────►│  │   Home Screen   │  │
+│  │  (NeoP.) │  │  (5s scan)  │  │                      │  │  (Dark UI)      │  │
+│  └──────────┘  └─────────────┘  │                      │  └─────────────────┘  │
+└─────────────────────────────────┘                      └───────────────────────┘
 ```
 
 ---
 
 ## 🔧 Hardware
 
-| Componente       | Especificação             |
-|------------------|---------------------------|
-| Microcontrolador | **ESP32-S3** (any DevKit) |
+| Componente       | Especificação                     |
+| ---------------- | --------------------------------- |
+| Microcontrolador | **ESP32-S3** (any DevKit)         |
 | LED RGB          | WS2812B (NeoPixel) no pino **21** |
-| Comunicação      | BLE 4.0+ via stack NimBLE |
+| Comunicação      | BLE 4.0+ via stack NimBLE         |
 
 ---
 
@@ -62,37 +62,38 @@ A maior complexidade do projeto está na camada de transporte. Como payloads JSO
 
 ### Estrutura do Pacote (Chunk)
 
-| Byte(s) | Campo         | Tamanho | Descrição                                      |
-|---------|---------------|---------|------------------------------------------------|
-| 0       | `msg_id`      | 1 byte  | Identificador da mensagem (ex: `88` = status) |
-| 1–2     | `chunk_idx`   | 2 bytes | Índice deste fragmento (little-endian)         |
-| 3–4     | `total_chunks`| 2 bytes | Total de fragmentos da mensagem                |
-| 5–8     | `total_len`   | 4 bytes | Tamanho total do payload + CRC em bytes        |
-| 9+      | `payload`     | N bytes | Dados (JSON) + CRC32 nos últimos 4 bytes       |
+| Byte(s) | Campo          | Tamanho | Descrição                                     |
+| ------- | -------------- | ------- | --------------------------------------------- |
+| 0       | `msg_id`       | 1 byte  | Identificador da mensagem (ex: `88` = status) |
+| 1–2     | `chunk_idx`    | 2 bytes | Índice deste fragmento (little-endian)        |
+| 3–4     | `total_chunks` | 2 bytes | Total de fragmentos da mensagem               |
+| 5–8     | `total_len`    | 4 bytes | Tamanho total do payload + CRC em bytes       |
+| 9+      | `payload`      | N bytes | Dados (JSON) + CRC32 nos últimos 4 bytes      |
 
 ### Características
+
 - **CRC32** embutido nos últimos 4 bytes do último chunk para validação de integridade.
 - O Flutter usa o campo `total_len` para descartar padding de bytes inserido pelo sistema operacional (Android/iOS), evitando erros de decodificação UTF-8.
 - MTU negociado dinamicamente na conexão (até 512 bytes).
 
 ### Características GATT
 
-| UUID (curto) | Propriedade     | Direção          | Uso                        |
-|--------------|-----------------|------------------|----------------------------|
-| `F089`       | `WRITE`         | App → ESP32      | Comandos JSON              |
-| `F090`       | `NOTIFY` / `READ` | ESP32 → App  | Status do sistema (1s)     |
-| `F091`       | `NOTIFY` / `READ` | ESP32 → App  | Histórico de comandos recebidos |
+| UUID (curto) | Propriedade       | Direção     | Uso                             |
+| ------------ | ----------------- | ----------- | ------------------------------- |
+| `F089`       | `WRITE`           | App → ESP32 | Comandos JSON                   |
+| `F090`       | `NOTIFY` / `READ` | ESP32 → App | Status do sistema (1s)          |
+| `F091`       | `NOTIFY` / `READ` | ESP32 → App | Histórico de comandos recebidos |
 
 ---
 
 ## 💡 Feedback Visual (LED RGB)
 
-| Cor       | Significado                                         |
-|-----------|-----------------------------------------------------|
-| 🟣 Roxo   | Idle — aguardando conexão **ou** conectado ocioso   |
+| Cor       | Significado                                          |
+| --------- | ---------------------------------------------------- |
+| 🟣 Roxo   | Idle — aguardando conexão **ou** conectado ocioso    |
 | 🟢 Verde  | Conectado — pisca verde por 3s após nova conexão BLE |
 | ⚪ Branco | Processando — ativo por 500ms ao receber um comando  |
-| 🔴🟢🔵   | Blink colorido — ao receber comando `BLINK` do app  |
+| 🔴🟢🔵    | Blink colorido — ao receber comando `BLINK` do app   |
 
 ---
 
@@ -124,20 +125,22 @@ Todos os comandos são JSON e enviados pelo protocolo de chunking.
 ## 🛠️ Stack Tecnológica
 
 ### Firmware (ESP32-S3)
-| Tecnologia        | Uso                                   |
-|-------------------|---------------------------------------|
-| Arduino Framework | Runtime e HAL do ESP32                |
-| `BLEDevice.h`     | Servidor GATT / Advertising           |
-| `WiFi.h`          | Scan e conexão WiFi (modo STA)        |
-| `ArduinoJson`     | Serialização/deserialização de JSON   |
-| `neopixelWrite()` | Controle do LED RGB WS2812            |
+
+| Tecnologia        | Uso                                 |
+| ----------------- | ----------------------------------- |
+| Arduino Framework | Runtime e HAL do ESP32              |
+| `BLEDevice.h`     | Servidor GATT / Advertising         |
+| `WiFi.h`          | Scan e conexão WiFi (modo STA)      |
+| `ArduinoJson`     | Serialização/deserialização de JSON |
+| `neopixelWrite()` | Controle do LED RGB WS2812          |
 
 ### App Flutter
-| Tecnologia               | Uso                                       |
-|--------------------------|-------------------------------------------|
-| `flutter_reactive_ble`   | Abstração BLE (scan, connect, notify)     |
-| `dart:convert`           | Decodificação JSON e UTF-8                |
-| Material 3 / Dark Theme  | Interface do usuário                      |
+
+| Tecnologia              | Uso                                   |
+| ----------------------- | ------------------------------------- |
+| `flutter_reactive_ble`  | Abstração BLE (scan, connect, notify) |
+| `dart:convert`          | Decodificação JSON e UTF-8            |
+| Material 3 / Dark Theme | Interface do usuário                  |
 
 ---
 
@@ -146,11 +149,13 @@ Todos os comandos são JSON e enviados pelo protocolo de chunking.
 ### 1. Firmware (ESP32-S3)
 
 **Pré-requisitos:**
+
 - [Arduino IDE](https://www.arduino.cc/en/software) (≥ 2.x) ou VS Code com extensão Arduino
 - Pacote de placas: `esp32` by Espressif (≥ 3.x) via Gerenciador de Placas
 - Biblioteca: `ArduinoJson` (≥ 6.x) via Gerenciador de Bibliotecas
 
 **Passos:**
+
 1. Abra `esp32-s3/esp32-s3.ino` na Arduino IDE.
 2. Selecione a placa `ESP32S3 Dev Module` e a porta correta.
 3. Clique em **Upload**.
@@ -161,13 +166,16 @@ Todos os comandos são JSON e enviados pelo protocolo de chunking.
 ### 2. App Flutter
 
 **Pré-requisitos:**
+
 - [Flutter SDK](https://docs.flutter.dev/get-started/install) (≥ 3.x)
 - Android SDK ou Xcode (para iOS)
 
 **Permissões Android** (`AndroidManifest.xml` já configurado):
+
 - `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, `ACCESS_FINE_LOCATION`
 
 **Passos:**
+
 ```bash
 # Entre na pasta do app
 cd app_ble
