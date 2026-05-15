@@ -1,0 +1,56 @@
+# Flutter/Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Flutter/App.framework
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+ios/Pods/
+android/app/src/main/res/values/strings.xml
+android/local.properties
+android/key.properties
+*.mode1v3
+*.mode2v3
+*.moved-aside
+*.pbxuser
+*.perspectivev3
+**/*.xccheckout
+**/*.xcscmblueprint
+**/*.xcscheme
+**/DerivedData
+**/Pods
+**/Build
+**/Index
+**/*.moved-aside
+**/*.xcworkspace
+
+# Arduino / ESP32
+build/
+libraries/
+*.hex
+*.elf
+*.bin
+
+# MacOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.Trashes
+.Spotlight-V100
+.fseventsd
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*.swn
+.history/
